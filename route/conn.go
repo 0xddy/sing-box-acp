@@ -295,19 +295,32 @@ func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn,
 	if err != nil {
 		common.Close(source, destination)
 	} else {
-		// A tracker can expose CloseWrite even when its inner accounting writer cannot.
-		duplexDst, isDuplex := destination.(N.WriteCloser)
-		if !isDuplex {
+		conditionalDst, isConditional := destination.(conditionalWriteCloser)
+		if !isConditional {
 			destinationWriter, _ := N.UnwrapCountWriter(destination, nil)
-			duplexDst, isDuplex = N.UnwrapWriter(destinationWriter).(N.WriteCloser)
+			conditionalDst, isConditional = N.UnwrapWriter(destinationWriter).(conditionalWriteCloser)
 		}
-		if isDuplex {
-			err = duplexDst.CloseWrite()
-			if err != nil {
+		if isConditional {
+			var halfClosed bool
+			halfClosed, err = conditionalDst.TryCloseWrite()
+			if err != nil || !halfClosed {
 				common.Close(source, destination)
 			}
 		} else {
-			destination.Close()
+			// A tracker can expose CloseWrite even when its inner accounting writer cannot.
+			duplexDst, isDuplex := destination.(N.WriteCloser)
+			if !isDuplex {
+				destinationWriter, _ := N.UnwrapCountWriter(destination, nil)
+				duplexDst, isDuplex = N.UnwrapWriter(destinationWriter).(N.WriteCloser)
+			}
+			if isDuplex {
+				err = duplexDst.CloseWrite()
+				if err != nil {
+					common.Close(source, destination)
+				}
+			} else {
+				destination.Close()
+			}
 		}
 	}
 	if done.Swap(true) {
@@ -418,6 +431,31 @@ func (m *ConnectionManager) packetConnectionCopy(ctx context.Context, source N.P
 		}
 	}
 	common.Close(source, destination)
+}
+
+type conditionalWriteCloser interface {
+	TryCloseWrite() (bool, error)
+}
+
+type conditionalWriteCloseConn struct {
+	net.Conn
+	writeCloser conditionalWriteCloser
+}
+
+func (c *conditionalWriteCloseConn) TryCloseWrite() (bool, error) {
+	return c.writeCloser.TryCloseWrite()
+}
+
+func (c *conditionalWriteCloseConn) Upstream() any {
+	return c.Conn
+}
+
+func (c *conditionalWriteCloseConn) ReaderReplaceable() bool {
+	return true
+}
+
+func (c *conditionalWriteCloseConn) WriterReplaceable() bool {
+	return true
 }
 
 type trackedConn struct {

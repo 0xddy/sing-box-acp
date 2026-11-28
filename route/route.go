@@ -103,6 +103,7 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 		N.CloseOnHandshakeFailure(conn, onClose, r.hijackDNSStream(ctx, conn, metadata))
 		return nil
 	}
+	conditionalHalfCloser, hasConditionalHalfClose := conn.(conditionalWriteCloser)
 	if deadline.NeedAdditionalReadDeadline(conn) {
 		conn = deadline.NewConn(conn)
 	}
@@ -154,6 +155,14 @@ func (r *Router) routeConnection(ctx context.Context, conn net.Conn, metadata ad
 	}
 	for _, buffer := range buffers {
 		conn = bufio.NewCachedConn(conn, buffer)
+	}
+	if hasConditionalHalfClose {
+		if _, ok := conn.(conditionalWriteCloser); !ok {
+			conn = &conditionalWriteCloseConn{
+				Conn:        conn,
+				writeCloser: conditionalHalfCloser,
+			}
+		}
 	}
 	if selectedRule != nil {
 		metadata.RouteRule = selectedRule.String()

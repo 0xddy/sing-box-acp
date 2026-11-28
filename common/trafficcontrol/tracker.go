@@ -43,6 +43,12 @@ func (m *Manager) RoutedConnection(ctx context.Context, conn net.Conn, metadata 
 		manager:      m,
 	}
 	m.join(tracker)
+	if writeCloser, ok := conn.(conditionalWriteCloser); ok {
+		return &conditionalWriteCloseConnTracker{
+			connTracker: tracker,
+			writeCloser: writeCloser,
+		}
+	}
 	return tracker
 }
 
@@ -108,6 +114,19 @@ func (t *connTracker) ReaderReplaceable() bool {
 
 func (t *connTracker) WriterReplaceable() bool {
 	return true
+}
+
+type conditionalWriteCloser interface {
+	TryCloseWrite() (bool, error)
+}
+
+type conditionalWriteCloseConnTracker struct {
+	*connTracker
+	writeCloser conditionalWriteCloser
+}
+
+func (t *conditionalWriteCloseConnTracker) TryCloseWrite() (bool, error) {
+	return t.writeCloser.TryCloseWrite()
 }
 
 var (
