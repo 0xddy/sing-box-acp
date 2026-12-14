@@ -24,7 +24,9 @@ func HTTPHost(_ context.Context, metadata *adapter.InboundContext, reader io.Rea
 	}
 	metadata.Protocol = C.ProtocolHTTP
 	host := M.ParseSocksaddr(request.Host)
-	metadata.Domain = host.Fqdn
+	if host.Fqdn != "" {
+		metadata.Domain = host.Fqdn
+	}
 	metadata.SniffDomain = host.AddrString()
 	metadata.SniffECHPresent = false
 	return nil

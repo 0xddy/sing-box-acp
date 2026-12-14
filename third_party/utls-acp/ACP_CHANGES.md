@@ -1,6 +1,6 @@
 # ACP uTLS changes
 
-The source is based on `github.com/metacubex/utls v1.8.7`. See `LICENSE`
+The source is based on `github.com/metacubex/utls v1.9.0-alpha.1`. See `LICENSE`
 for the upstream license.
 
 After the TLS 1.3 handshake, alerts use encrypted application-data records.

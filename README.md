@@ -10,11 +10,13 @@ Mieru 的入站和出站直接注册到普通构建。嵌入此内核的 Go 主�
 
 | 组件 | 基线 |
 | --- | --- |
-| sing-box 上游 | `v1.14.4`（`c005f35300ce`） |
+| sing-box 上游 | `v1.14.9`（`45705f2fd5aa`） |
 | sing-box-acp | `main` |
-| 内嵌 sing-quic 上游 | `v0.7.2-0.20261020082049-7e0a5869a5f4` |
+| 内嵌 sing-quic 上游 | `v0.7.2-0.20261207120018-a512d1004402` |
+| 内嵌 sing-vmess 上游 | `f97239c0f17e` |
+| 内嵌 uTLS 上游 | `v1.9.0-alpha.1` |
 | 内嵌 Mieru 上游 | `v3.39.0`（`bcd14b88d0fb`） |
-| Go | `1.25.5` 或更高兼容版本 |
+| Go | `1.26.0` 或更高兼容版本 |
 
 根模块通过 `replace` 将 `github.com/sagernet/sing-quic` 指向 [`third_party/sing-quic-acp`](third_party/sing-quic-acp)。该本地模块包含 Hysteria2 会话撤销所需的定制实现，集成时必须与主模块一起保留。
 
@@ -80,9 +82,13 @@ flowchart LR
 该分支继续声明原始模块路径。通过本地源码集成时，在调用方的 `go.mod` 中添加：
 
 ```mod
-require github.com/sagernet/sing-box v1.14.4
+require github.com/sagernet/sing-box v1.14.9
 
 replace github.com/sagernet/sing-box => ../sing-box-acp
+replace github.com/enfein/mieru/v3 => ../sing-box-acp/third_party/mieru-acp
+replace github.com/sagernet/sing-quic => ../sing-box-acp/third_party/sing-quic-acp
+replace github.com/sagernet/sing-vmess => ../sing-box-acp/third_party/sing-vmess-acp
+replace github.com/metacubex/utls => ../sing-box-acp/third_party/utls-acp
 ```
 
 路径应按实际目录结构调整。不要为本分支改写 import path。
@@ -106,19 +112,19 @@ type UserSessionCloser interface {
 运行主模块重点测试：
 
 ```bash
-go test ./adapter/inbound ./protocol/hysteria2 ./protocol/trojan ./protocol/vless
+go test -tags with_utls ./adapter/inbound ./protocol/hysteria2 ./protocol/trojan ./protocol/vless
 ```
 
 运行定制 sing-quic 模块测试：
 
 ```bash
-go -C third_party/sing-quic-acp test ./...
+go -C third_party/sing-quic-acp test -tags with_utls ./...
 ```
 
 运行主模块完整测试：
 
 ```bash
-go test ./...
+go test -tags with_utls ./...
 ```
 
 `dns/transport/hosts` 测试会读取操作系统 hosts 文件，并要求其中存在有效的 `localhost` 映射。精简过的 Windows hosts 文件可能导致该环境相关测试失败。

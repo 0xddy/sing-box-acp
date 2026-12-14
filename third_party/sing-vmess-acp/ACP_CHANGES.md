@@ -1,7 +1,7 @@
 # ACP sing-vmess changes
 
 The source is based on `github.com/sagernet/sing-vmess` at
-`v0.2.9-0.20261019223527-a0c58542bd9d`. See `LICENSE` for the upstream license.
+`v0.2.9-0.20261130040717-f97239c0f17e`. See `LICENSE` for the upstream license.
 
 Vision serializes TLS detection across both directions of each connection.
 Writers take a consistent snapshot for padding and direct-mode decisions.

@@ -52,6 +52,20 @@ func (r *associationRouter) RoutePacketConnectionEx(_ context.Context, conn N.Pa
 	}()
 }
 
+func TestAssociationFlowPreservesUoTHeadroom(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	writer := uot.NewConn(server, uot.Request{})
+	flow := &associationFlow{writer: writer}
+	if got, want := N.CalculateFrontHeadroom(flow), N.CalculateFrontHeadroom(writer); got != want || got == 0 {
+		t.Fatalf("flow headroom = %d, want UoT writer headroom %d", got, want)
+	}
+	if N.UnwrapPacketWriter(flow) != flow {
+		t.Fatal("packet copy must keep the flow's closed check")
+	}
+}
+
 func TestUoTAssociationCancellationClosesActiveTargets(t *testing.T) {
 	client, server := net.Pipe()
 	defer client.Close()

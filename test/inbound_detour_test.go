@@ -59,6 +59,12 @@ func TestChainedInbound(t *testing.T) {
 				Type: C.TypeShadowsocks,
 				Tag:  "ss-out",
 				Options: &option.ShadowsocksOutboundOptions{
+					// The outer Shadowsocks handshake still needs a valid destination
+					// even when the inbound detour handles the inner stream locally.
+					ServerOptions: option.ServerOptions{
+						Server:     "127.0.0.1",
+						ServerPort: otherPort,
+					},
 					Method:   method,
 					Password: password,
 					DialerOptions: option.DialerOptions{

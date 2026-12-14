@@ -126,8 +126,11 @@ func TestPacketSniffDoesNotMixTargets(t *testing.T) {
 func TestPacketSniffTargetAttributionAndUnsupportedDeadline(t *testing.T) {
 	target := M.ParseSocksaddr("192.0.2.1:443")
 	conn := &sniffTestPacketConn{targets: []M.Socksaddr{target}, data: []byte("hello"), closed: make(chan struct{})}
-	metadata := adapter.InboundContext{User: "user-1", Domain: "sp.udp-over-tcp.arpa"}
+	metadata := adapter.InboundContext{User: "user-1", Domain: "sp.udp-over-tcp.arpa", ECHPublicName: "old.example"}
 	packets, err := sniffPacketConnection(context.Background(), &metadata, &R.RuleActionSniff{}, conn, nil, []sniff.PacketSniffer{func(_ context.Context, metadata *adapter.InboundContext, _ []byte) error {
+		if metadata.ECHPublicName != "" || metadata.Domain != "" {
+			t.Fatal("another UDP target inherited the original DNS hints")
+		}
 		metadata.Domain, metadata.Protocol = "example.com", "quic"
 		metadata.SniffDomain = metadata.Domain
 		metadata.SniffECHPresent = true

@@ -1,10 +1,20 @@
 package sniff
 
-import "slices"
+import (
+	"slices"
 
-// ECH and GREASE carry the same extension identifier. Report the observable
-// flag without interpreting the visible server name or confirming ECH use.
-func encryptedClientHelloPresent(extensions []uint16) bool {
-	const encryptedClientHelloExtension uint16 = 0xfe0d
-	return slices.Contains(extensions, encryptedClientHelloExtension)
+	"github.com/sagernet/sing-box/adapter"
+	M "github.com/sagernet/sing/common/metadata"
+)
+
+const extensionEncryptedClientHello = 0xfe0d
+
+// Keep the visible SNI for analysis even when the router prefers a DNS hint.
+// The ECH extension also occurs in GREASE and does not confirm ECH use.
+func observeClientHello(metadata *adapter.InboundContext, name string, extensions []uint16) {
+	metadata.SniffDomain = name
+	metadata.SniffECHPresent = slices.Contains(extensions, extensionEncryptedClientHello)
+	if domain := M.ParseSocksaddrHostPort(name, 0).Fqdn; domain != "" && (domain != metadata.ECHPublicName || !metadata.SniffECHPresent) {
+		metadata.Domain = domain
+	}
 }

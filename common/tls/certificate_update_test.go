@@ -2,6 +2,7 @@ package tls
 
 import (
 	"context"
+	"crypto/sha256"
 	stdtls "crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -75,5 +76,52 @@ func TestInlineCertificateUpdateIsVisibleThroughClones(t *testing.T) {
 	}
 	if err := (&STDServerConfig{}).UpdateTLSCertificate(second); err == nil {
 		t.Fatal("unmanaged TLS config accepted hot update")
+	}
+}
+
+func TestInlineCertificateRotationKeepsClientPin(t *testing.T) {
+	first, err := GenerateKeyPair(nil, nil, time.Now, "first.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := GenerateKeyPair(nil, nil, time.Now, "second.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(first.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := x509.ParseCertificate(first.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256(pinned.RawSubjectPublicKeyInfo)
+	server, err := NewSTDServer(t.Context(), log.NewNOPFactory().Logger(), option.InboundTLSOptions{
+		Enabled:                          true,
+		Certificate:                      []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: first.Certificate[0]}))},
+		Key:                              []string{string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))},
+		ClientCertificatePublicKeySHA256: [][]byte{hash[:]},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	clone := server.Clone()
+	if err := UpdateCertificate(server, second); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := clone.STDConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ClientAuth != stdtls.RequireAnyClientCert || cfg.VerifyPeerCertificate == nil {
+		t.Fatal("client key pin must require a client certificate without explicit client_authentication")
+	}
+	if err := cfg.VerifyPeerCertificate(first.Certificate, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.VerifyPeerCertificate(second.Certificate, nil) == nil || cfg.VerifyPeerCertificate(nil, nil) == nil {
+		t.Fatal("server certificate rotation changed the accepted client identity")
 	}
 }

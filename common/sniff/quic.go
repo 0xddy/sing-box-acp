@@ -260,9 +260,6 @@ func QUICClientHello(ctx context.Context, metadata *adapter.InboundContext, pack
 			if err != nil {
 				return err
 			}
-			if length > uint64(decryptedReader.Len()) {
-				return os.ErrInvalid
-			}
 			index := len(decrypted) - decryptedReader.Len()
 			if length == 0 || length > uint64(decryptedReader.Len()) || offset > maxQUICCryptoBytes || length > maxQUICCryptoBytes-offset || len(fragments) >= maxQUICCryptoFragments {
 				return os.ErrInvalid
@@ -318,9 +315,7 @@ func QUICClientHello(ctx context.Context, metadata *adapter.InboundContext, pack
 		metadata.SniffContext = fragments
 		return E.Cause1(ErrNeedMoreData, err)
 	}
-	metadata.Domain = fingerprint.ServerName
-	metadata.SniffDomain = fingerprint.ServerName
-	metadata.SniffECHPresent = encryptedClientHelloPresent(fingerprint.Extensions)
+	observeClientHello(metadata, fingerprint.ServerName, fingerprint.Extensions)
 	for metadata.Client == "" {
 		if len(frameTypeList) == 1 {
 			metadata.Client = C.ClientFirefox

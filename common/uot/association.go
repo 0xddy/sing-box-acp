@@ -126,6 +126,10 @@ func (c *associationFlow) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 	}
 }
 
+// Packet copy needs the UoT writer's framing headroom. Keep writes on the
+// flow so closing a target still prevents delivery through the shared writer.
+func (c *associationFlow) UpstreamWriter() any { return c.writer }
+
 func (c *associationFlow) WritePacket(buffer *buf.Buffer, target M.Socksaddr) error {
 	select {
 	case <-c.done:

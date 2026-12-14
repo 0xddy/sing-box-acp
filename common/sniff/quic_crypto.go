@@ -2,9 +2,10 @@ package sniff
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
-	"sort"
+	"slices"
 )
 
 const (
@@ -25,7 +26,9 @@ func assembleQUICCrypto(ctx context.Context, fragments []qCryptoFragment) ([]byt
 		}
 		size += fragment.length
 	}
-	sort.Slice(fragments, func(i, j int) bool { return fragments[i].offset < fragments[j].offset })
+	slices.SortFunc(fragments, func(a, b qCryptoFragment) int {
+		return cmp.Compare(a.offset, b.offset)
+	})
 	data := make([]byte, 0, int(size))
 	for _, fragment := range fragments {
 		if err := ctx.Err(); err != nil {

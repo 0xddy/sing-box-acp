@@ -47,6 +47,18 @@ func TestTLSClientHelloPreservesVisibleNameAndECHPresence(t *testing.T) {
 			if metadata.Protocol != "tls" || metadata.Domain != "www.google.com" || metadata.SniffDomain != metadata.Domain || metadata.SniffECHPresent != ech {
 				t.Fatalf("ClientHello observations changed: %+v", metadata)
 			}
+
+			metadata = adapter.InboundContext{Domain: "origin.example", ECHPublicName: "www.google.com"}
+			if err := TLSClientHello(context.Background(), &metadata, bytes.NewReader(record)); err != nil {
+				t.Fatal(err)
+			}
+			want := "www.google.com"
+			if ech {
+				want = "origin.example"
+			}
+			if metadata.Domain != want || metadata.SniffDomain != "www.google.com" || metadata.SniffECHPresent != ech {
+				t.Fatalf("routing and observed names diverged unexpectedly: %+v", metadata)
+			}
 		})
 	}
 }

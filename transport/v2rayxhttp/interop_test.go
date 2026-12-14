@@ -71,7 +71,7 @@ func TestVLESSReality(t *testing.T) {
 						placement = "cookie"
 					}
 					acpExtra = fmt.Sprintf(`,"session_placement":"header","session_key":"X-Session","session_table":"hex","session_length":"16","seq_placement":"query","seq_key":"n","sc_max_each_post_bytes":"4096","sc_min_posts_interval_ms":"1","uplink_http_method":"GET","uplink_data_placement":%q,"uplink_chunk_size":"512-1024","x_padding_bytes":"85-95","x_padding_obfs_mode":true,"x_padding_placement":"header","x_padding_header":"X-Pad","x_padding_method":"tokenish","headers":{"X-Site":"acp"},"xmux":{"max_connections":2,"h_max_request_times":20}`, placement)
-					xrayExtra = fmt.Sprintf(`,"sessionPlacement":"header","sessionKey":"X-Session","sessionIDTable":"hex","sessionIDLength":"16","seqPlacement":"query","seqKey":"n","scMaxEachPostBytes":"4096","scMinPostsIntervalMs":"1","uplinkHTTPMethod":"GET","uplinkDataPlacement":%q,"uplinkChunkSize":"512-1024","xPaddingBytes":"85-95","xPaddingObfsMode":true,"xPaddingPlacement":"header","xPaddingHeader":"X-Pad","xPaddingMethod":"tokenish","headers":{"X-Site":"acp"},"xmux":{"maxConnections":2,"hMaxRequestTimes":20}`, placement)
+					xrayExtra = fmt.Sprintf(`,"sessionIDPlacement":"header","sessionIDKey":"X-Session","sessionIDTable":"hex","sessionIDLength":"16","seqPlacement":"query","seqKey":"n","scMaxEachPostBytes":"4096","scMinPostsIntervalMs":"1","uplinkHTTPMethod":"GET","uplinkDataPlacement":%q,"uplinkChunkSize":"512-1024","xPaddingBytes":"85-95","xPaddingObfsMode":true,"xPaddingPlacement":"header","xPaddingHeader":"X-Pad","xPaddingMethod":"tokenish","headers":{"X-Site":"acp"},"xmux":{"maxConnections":2,"hMaxRequestTimes":20}`, placement)
 				}
 				transport := fmt.Sprintf(`,"transport":{"type":"xhttp","mode":%q,"path":"/acp-test","host":"example.com"%s}`, transportMode, acpExtra)
 				xrayOpts := fmt.Sprintf(`{"path":"/acp-test","host":"example.com","mode":%q%s}`, transportMode, xrayExtra)
@@ -92,7 +92,8 @@ func TestVLESSReality(t *testing.T) {
 					cfg := fmt.Sprintf(`{"inbounds":[{"type":"vless","tag":"in","listen":"127.0.0.1","listen_port":%d,"users":[{"name":"test","uuid":%q,"flow":%q}],"tls":{"enabled":true,"server_name":"example.com","reality":{"enabled":true,"handshake":{"server":"127.0.0.1","server_port":%d},"private_key":%q,"short_id":["aabb"]}}%s}],"outbounds":[{"type":"direct","tag":"direct"}]}`, serverPort, testUUID, flow, decoy.Listener.Addr().(*net.TCPAddr).Port, private, transport)
 					acpServer = startACP(t, cfg)
 				} else {
-					cfg := fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"decryption":"none","clients":[{"id":%q}]},"streamSettings":{"network":"xhttp","security":"reality","realitySettings":{"target":%q,"serverNames":["example.com"],"privateKey":%q,"shortIds":["aabb"]},"xhttpSettings":%s}}],"outbounds":[{"protocol":"freedom"}]}`, serverPort, testUUID, decoy.Listener.Addr().String(), private, xrayOpts)
+					// Allow only the loopback echo fixture in Xray versions that block private targets by default.
+					cfg := fmt.Sprintf(`{"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"decryption":"none","clients":[{"id":%q}]},"streamSettings":{"network":"xhttp","security":"reality","realitySettings":{"target":%q,"serverNames":["example.com"],"privateKey":%q,"shortIds":["aabb"]},"xhttpSettings":%s}}],"outbounds":[{"protocol":"freedom","settings":{"finalRules":[{"action":"allow","ip":["127.0.0.1"],"port":%d},{"action":"block"}]}}]}`, serverPort, testUUID, decoy.Listener.Addr().String(), private, xrayOpts, target.Listener.Addr().(*net.TCPAddr).Port)
 					startPeer(t, xray, cfg, serverPort, true)
 				}
 				socksPort := freePort(t)

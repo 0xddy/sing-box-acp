@@ -64,7 +64,7 @@ func sniffPacketConnection(ctx context.Context, metadata *adapter.InboundContext
 			if target != metadata.Destination {
 				// Reverse-mapped or transport-domain hints belong to the
 				// declared target, not an unrelated per-packet destination.
-				candidate.Domain, candidate.Client = "", ""
+				candidate.Domain, candidate.Client, candidate.ECHPublicName = "", "", ""
 			}
 		} else if packet.Destination != target {
 			sniffErr = os.ErrInvalid
