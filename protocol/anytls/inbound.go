@@ -24,14 +24,10 @@ import (
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
-	"github.com/sagernet/sing/common/atomic"
 	"github.com/sagernet/sing/common/auth"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
-
-	"github.com/anytls/sing-anytls/padding"
-	"github.com/anytls/sing-anytls/session"
 )
 
 func RegisterInbound(registry *inbound.Registry) {
@@ -40,19 +36,19 @@ func RegisterInbound(registry *inbound.Registry) {
 
 type Inbound struct {
 	inbound.Adapter
-	cancel      context.CancelFunc
-	tlsConfig   tls.ServerConfig
-	router      adapter.ConnectionRouterEx
-	logger      logger.ContextLogger
-	listener    *listener.Listener
-	padding     atomic.TypedValue[*padding.PaddingFactory]
-	users       *authentication
-	mu          sync.Mutex
-	closed      bool
-	connections map[net.Conn]*identity
-	wg          sync.WaitGroup
-	web         *webserver.Server
-	content     *webcontent.Site
+	cancel        context.CancelFunc
+	tlsConfig     tls.ServerConfig
+	router        adapter.ConnectionRouterEx
+	logger        logger.ContextLogger
+	listener      *listener.Listener
+	paddingScheme []byte
+	users         *authentication
+	mu            sync.Mutex
+	closed        bool
+	connections   map[net.Conn]*identity
+	wg            sync.WaitGroup
+	web           *webserver.Server
+	content       *webcontent.Site
 }
 
 func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSInboundOptions) (created adapter.Inbound, err error) {
@@ -79,13 +75,8 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		inbound.tlsConfig = tlsConfig
 	}
 
-	paddingScheme := padding.DefaultPaddingScheme
 	if len(options.PaddingScheme) > 0 {
-		paddingScheme = []byte(strings.Join(options.PaddingScheme, "\n"))
-	}
-
-	if !padding.UpdatePaddingScheme(paddingScheme, &inbound.padding) {
-		return nil, fmt.Errorf("invalid AnyTLS padding scheme")
+		inbound.paddingScheme = []byte(strings.Join(options.PaddingScheme, "\n"))
 	}
 	if err := inbound.UpdateUsers(options.Users); err != nil {
 		return nil, err
@@ -241,29 +232,13 @@ func (h *Inbound) NewConnection(ctx context.Context, conn net.Conn, metadata ada
 		result = err
 		return
 	}
-	ctx = auth.ContextWithUser(adapter.WithContext(ctx, &metadata), user.name)
-	transport := &readConnection{Conn: conn, reader: reader}
-	active := session.NewServerSession(transport, func(stream *session.Stream) {
-		defer func() {
-			if value := recover(); value != nil {
-				h.closeConnection(stream)
-				h.logger.ErrorContext(ctx, "AnyTLS stream panic: ", value)
-			}
-		}()
-		destination, readErr := M.SocksaddrSerializer.ReadAddrPort(stream)
-		if readErr != nil {
-			h.closeConnection(stream)
-			h.logger.DebugContext(ctx, "AnyTLS stream destination: ", readErr)
-			return
-		}
-		(*inboundHandler)(h).NewConnectionEx(ctx, stream, metadata.Source, destination, nil)
-	}, &h.padding, h.logger)
-	defer func() {
-		if err := active.Close(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
-			h.logger.DebugContext(ctx, "close AnyTLS session: ", err)
-		}
-	}()
-	active.Run()
+	// The ACP preflight has already consumed the padding under the handshake
+	// deadline. Replay the full digest and a zero padding length together:
+	// sing-anytls authenticates its first Read, even on fragmented transports.
+	prologue := append(prefix, 0, 0)
+	transport := &readConnection{Conn: conn, reader: io.MultiReader(bytes.NewReader(prologue), reader)}
+	result = users.service.NewConnection(adapter.WithContext(ctx, &metadata), transport, metadata.Source, onClose)
+	handedOff = result == nil
 }
 
 func (h *Inbound) closeConnection(conn net.Conn) {
@@ -282,6 +257,12 @@ func (c *readConnection) Read(p []byte) (int, error) { return c.reader.Read(p) }
 type inboundHandler Inbound
 
 func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
+	defer func() {
+		if value := recover(); value != nil {
+			conn.Close()
+			h.logger.ErrorContext(ctx, "AnyTLS stream panic: ", value)
+		}
+	}()
 	var metadata adapter.InboundContext
 	metadata.Inbound = h.Tag()
 	metadata.InboundType = h.Type()

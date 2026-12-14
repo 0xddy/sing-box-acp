@@ -39,11 +39,13 @@ type ConnectionManager struct {
 	urlTestHistory *urltest.HistoryStorage
 	access         sync.Mutex
 	connections    list.List[io.Closer]
+	halfCloseIdle  time.Duration
 }
 
 func NewConnectionManager(ctx context.Context, logger logger.ContextLogger) *ConnectionManager {
 	return &ConnectionManager{
 		logger:         logger,
+		halfCloseIdle:  5 * time.Minute,
 		urlTestHistory: service.PtrFromContext[urltest.HistoryStorage](ctx),
 	}
 }
@@ -154,23 +156,35 @@ func (m *ConnectionManager) NewConnection(ctx context.Context, this N.Dialer, co
 		}
 		remoteConn = spoofConn
 	}
-	var done atomic.Bool
-	if closed, _ := m.kickWriteHandshake(ctx, remoteConn, conn, false, true, &done, onClose); closed {
+	relay := &tcpRelay{local: conn, remote: remoteConn, idle: m.halfCloseIdle}
+	if owner, ok := conn.(interface{ BindTCPRelay(io.Closer) bool }); ok && !owner.BindTCPRelay(relay) {
+		// A kick or shutdown won the race with dialing.
+		relay.Close()
+		if onClose != nil {
+			onClose(net.ErrClosed)
+		}
+		return
+	}
+	if closed, _ := m.kickWriteHandshake(ctx, remoteConn, conn, false, true, &relay.done, onClose); closed {
 		return
 	}
 	// A CONNECT client waiting for the server greeting may have no payload
 	// until the outbound has sent its own handshake.
 	waitPayload := !metadata.SkipStreamSniff && !sniff.Skip(&metadata) && !E.IsTimeout(metadata.SniffError)
-	closed, sourceEOF := m.kickWriteHandshake(ctx, conn, remoteConn, waitPayload, false, &done, onClose)
+	closed, sourceEOF := m.kickWriteHandshake(ctx, conn, remoteConn, waitPayload, false, &relay.done, onClose)
 	if closed {
 		return
 	}
+	// Count at the copy layer so vector I/O, splice and cached reads all
+	// report progress without replacing the transport's read/write methods.
+	progress := []N.CountFunc{relay.progress}
+	counted := bufio.NewCounterConn(remoteConn, progress, progress)
 	if sourceEOF {
-		go m.finishConnectionCopy(ctx, conn, remoteConn, nil, false, &done, onClose)
+		go m.finishConnectionCopy(ctx, remoteConn, nil, false, relay, onClose)
 	} else {
-		go m.connectionCopy(ctx, conn, remoteConn, false, &done, onClose)
+		go m.connectionCopy(ctx, conn, counted, false, relay, onClose)
 	}
-	go m.connectionCopy(ctx, remoteConn, conn, true, &done, onClose)
+	go m.connectionCopy(ctx, counted, conn, true, relay, onClose)
 }
 
 func (m *ConnectionManager) NewPacketConnection(ctx context.Context, this N.Dialer, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
@@ -306,14 +320,17 @@ func (m *ConnectionManager) deleteURLTestHistory(chain []adapter.Outbound, err e
 	}
 }
 
-func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+func (m *ConnectionManager) connectionCopy(ctx context.Context, source net.Conn, destination net.Conn, direction bool, relay *tcpRelay, onClose N.CloseHandlerFunc) {
 	_, err := bufio.CopyWithIncreateBuffer(destination, source, bufio.DefaultIncreaseBufferAfter, bufio.DefaultBatchSize)
-	m.finishConnectionCopy(ctx, source, destination, err, direction, done, onClose)
+	if !direction {
+		destination = relay.remote
+	}
+	m.finishConnectionCopy(ctx, destination, err, direction, relay, onClose)
 }
 
-func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net.Conn, destination net.Conn, err error, direction bool, done *atomic.Bool, onClose N.CloseHandlerFunc) {
+func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, destination net.Conn, err error, direction bool, relay *tcpRelay, onClose N.CloseHandlerFunc) {
 	if err != nil {
-		common.Close(source, destination)
+		relay.Close()
 	} else {
 		conditionalDst, isConditional := destination.(conditionalWriteCloser)
 		if !isConditional {
@@ -324,7 +341,7 @@ func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net
 			var halfClosed bool
 			halfClosed, err = conditionalDst.TryCloseWrite()
 			if err != nil || !halfClosed {
-				common.Close(source, destination)
+				relay.Close()
 			}
 		} else {
 			// A tracker can expose CloseWrite even when its inner accounting writer cannot.
@@ -336,18 +353,20 @@ func (m *ConnectionManager) finishConnectionCopy(ctx context.Context, source net
 			if isDuplex {
 				err = duplexDst.CloseWrite()
 				if err != nil {
-					common.Close(source, destination)
+					relay.Close()
 				}
 			} else {
-				destination.Close()
+				relay.Close()
 			}
 		}
 	}
-	if done.Swap(true) {
+	if relay.done.Swap(true) {
 		if onClose != nil {
 			onClose(err)
 		}
-		common.Close(source, destination)
+		relay.Close()
+	} else if err == nil {
+		relay.startIdleTimer()
 	}
 	if !direction {
 		if err == nil {

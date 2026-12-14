@@ -8,7 +8,9 @@ import (
 	"net"
 	"strings"
 
+	anytls "github.com/sagernet/sing-anytls"
 	"github.com/sagernet/sing-box/option"
+
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -17,6 +19,7 @@ type identity struct {
 	hash [sha256.Size]byte
 }
 type authentication struct {
+	service    *anytls.MultiService[string]
 	byHash     map[[sha256.Size]byte]identity
 	authorized map[identity]struct{}
 }
@@ -87,6 +90,23 @@ func isHTTPRequestLine(line string) bool {
 func (h *Inbound) UpdateUsers(users []option.AnyTLSUser) error {
 	replacement, err := authenticationFor(users)
 	if err != nil {
+		return err
+	}
+	// Publish both lookups together so a credential rotation cannot change
+	// the authenticated user between the preflight and session setup.
+	replacement.service, err = anytls.NewMultiService[string](anytls.ServiceOptions{
+		PaddingScheme: h.paddingScheme,
+		Handler:       (*inboundHandler)(h),
+		Logger:        h.logger,
+	})
+	if err != nil {
+		return fmt.Errorf("invalid AnyTLS padding scheme: %w", err)
+	}
+	names, passwords := make([]string, len(users)), make([]string, len(users))
+	for i, user := range users {
+		names[i], passwords[i] = user.Name, user.Password
+	}
+	if err := replacement.service.UpdateUsers(names, passwords); err != nil {
 		return err
 	}
 	h.mu.Lock()

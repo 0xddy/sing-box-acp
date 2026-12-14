@@ -15,23 +15,18 @@ func (s *serverSession[U]) loopMessages() {
 			s.closeWithError(E.Cause(err, "receive message"))
 			return
 		}
-		hErr := s.handleMessage(message)
-		if hErr != nil {
-			s.closeWithError(E.Cause(hErr, "handle message"))
-			return
-		}
+		s.handleMessage(message)
 	}
 }
 
-func (s *serverSession[U]) handleMessage(data []byte) error {
+func (s *serverSession[U]) handleMessage(data []byte) {
 	message := allocMessage()
-	err := decodeUDPMessage(message, data)
-	if err != nil {
+	if err := decodeUDPMessage(message, data); err != nil {
+		// A malformed datagram must not tear down unrelated TCP streams.
 		message.releaseMessage()
-		return E.Cause(err, "decode UDP message")
+		return
 	}
 	s.handleUDPMessage(message)
-	return nil
 }
 
 func (s *serverSession[U]) handleUDPMessage(message *udpMessage) {

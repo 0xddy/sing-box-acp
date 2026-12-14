@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 
+	anytls "github.com/sagernet/sing-anytls"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/dialer"
@@ -17,9 +18,6 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/uot"
-
-	anytls "github.com/anytls/sing-anytls"
-	"github.com/anytls/sing-anytls/session"
 )
 
 func RegisterOutbound(registry *outbound.Registry) {
@@ -30,21 +28,18 @@ var _ adapter.OutboundWithMultiplex = (*Outbound)(nil)
 
 type Outbound struct {
 	outbound.Adapter
-	ctx            context.Context
-	dialer         tls.Dialer
-	server         M.Socksaddr
-	tlsConfig      tls.Config
-	clientOptions  anytls.ClientConfig
-	clientMetadata string
-	sessionClient  *session.Client
-	uotClient      *uot.Client
-	logger         log.ContextLogger
+	dialer        tls.Dialer
+	server        M.Socksaddr
+	tlsConfig     tls.Config
+	clientOptions anytls.ClientOptions
+	client        *anytls.Client
+	uotClient     *uot.Client
+	logger        log.ContextLogger
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSOutboundOptions) (adapter.Outbound, error) {
 	outbound := &Outbound{
 		Adapter: outbound.NewAdapterWithDialerOptions(C.TypeAnyTLS, tag, []string{N.NetworkTCP, N.NetworkUDP}, options.DialerOptions),
-		ctx:     ctx,
 		server:  options.ServerOptions.Build(),
 		logger:  logger,
 	}
@@ -82,7 +77,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 
 	outbound.dialer = tls.NewDialer(outboundDialer, tlsConfig)
 
-	outbound.clientOptions = anytls.ClientConfig{
+	outbound.clientOptions = anytls.ClientOptions{
+		ClientMetadata:           options.ClientMetadata,
 		Password:                 options.Password,
 		IdleSessionCheckInterval: options.IdleSessionCheckInterval.Build(),
 		IdleSessionTimeout:       options.IdleSessionTimeout.Build(),
@@ -90,7 +86,6 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		DialOut:                  outbound.dialOut,
 		Logger:                   logger,
 	}
-	outbound.clientMetadata = options.ClientMetadata
 	return outbound, nil
 }
 
@@ -98,12 +93,12 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	if stage != adapter.StartStateInitialize {
 		return nil
 	}
-	client, err := anytls.NewClient(h.ctx, h.clientOptions)
+	client, err := anytls.NewClient(h.clientOptions)
 	if err != nil {
 		return err
 	}
 	scope.Add(client.Close)
-	h.sessionClient = sessionClientOf(client)
+	h.client = client
 	h.uotClient = &uot.Client{
 		Dialer:  anytlsDialer(h.createProxy),
 		Version: uot.Version,
@@ -112,17 +107,10 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (h *Outbound) createProxy(ctx context.Context, destination M.Socksaddr) (net.Conn, error) {
-	conn, err := h.sessionClient.CreateStream(ctx)
-	if err != nil {
-		return nil, err
+	if adapter.KeepSessionFromContext(ctx) {
+		ctx = anytls.ContextWithKeepSession(ctx)
 	}
-	h.rewriteClientMetadata(conn)
-	err = M.SocksaddrSerializer.WriteAddrPort(conn, destination)
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return h.client.DialContext(ctx, destination)
 }
 
 type anytlsDialer func(ctx context.Context, destination M.Socksaddr) (net.Conn, error)
