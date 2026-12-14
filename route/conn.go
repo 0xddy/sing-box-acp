@@ -382,11 +382,17 @@ func (m *ConnectionManager) kickWriteHandshake(ctx context.Context, source net.C
 	if cachedReader, ok := sourceReader.(N.CachedReader); ok {
 		payload = cachedReader.ReadCached()
 	}
-	if payload == nil && waitPayload && source.SetReadDeadline(time.Now().Add(C.ReadPayloadTimeout)) == nil {
+	// Let a policy wrapper bound the transport read without timing out its
+	// own work on bytes already read (for example, waiting for upload tokens).
+	setReadDeadline := source.SetReadDeadline
+	if reader, ok := sourceReader.(interface{ SetHandshakeReadDeadline(time.Time) error }); ok {
+		setReadDeadline = reader.SetHandshakeReadDeadline
+	}
+	if payload == nil && waitPayload && setReadDeadline(time.Now().Add(C.ReadPayloadTimeout)) == nil {
 		sourceReader, readCounters = N.UnwrapCountReader(source, nil)
 		payload = buf.NewPacket()
 		_, err = payload.ReadOnceFrom(sourceReader)
-		_ = source.SetReadDeadline(time.Time{})
+		_ = setReadDeadline(time.Time{})
 		if errors.Is(err, io.EOF) {
 			sourceEOF = true
 			err = nil
